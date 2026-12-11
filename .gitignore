@@ -6,13 +6,17 @@ frontend/dist-ssr/
 npm-debug.log*
 
 # Python
-.venv/
+.venv*/
 __pycache__/
 *.py[cod]
 .pytest_cache/
 .ruff_cache/
 
 # Local configuration and generated data
+backend/models/
+*.pt
+*.onnx
+*.engine
 .env
 .env.*
 !.env.example

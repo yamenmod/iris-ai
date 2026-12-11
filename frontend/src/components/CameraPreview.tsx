@@ -1,6 +1,15 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type { DetectedObject } from '../lib/detection'
 
 type CameraState = 'stopped' | 'starting' | 'live'
+
+interface CameraPreviewProps {
+  onVideoElement: (video: HTMLVideoElement | null) => void
+  onCameraStateChange: (active: boolean) => void
+  detections: DetectedObject[]
+  frameWidth: number
+  frameHeight: number
+}
 
 function cameraErrorMessage(error: unknown): string {
   if (error instanceof DOMException) {
@@ -17,18 +26,104 @@ function cameraErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'Could not start the camera preview.'
 }
 
-export function CameraPreview() {
-  const videoRef = useRef<HTMLVideoElement>(null)
+export function CameraPreview({
+  onVideoElement,
+  onCameraStateChange,
+  detections,
+  frameWidth,
+  frameHeight,
+}: CameraPreviewProps) {
+  const videoRef = useRef<HTMLVideoElement | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
+  const overlayRef = useRef<HTMLCanvasElement | null>(null)
   const [cameraState, setCameraState] = useState<CameraState>('stopped')
   const [errorMessage, setErrorMessage] = useState('')
 
+  const attachVideo = useCallback(
+    (video: HTMLVideoElement | null) => {
+      videoRef.current = video
+      onVideoElement(video)
+    },
+    [onVideoElement],
+  )
+
+  const handleCameraDisconnect = useCallback(() => {
+    const stream = streamRef.current
+    streamRef.current = null
+    stream?.getTracks().forEach((track) => {
+      track.onended = null
+      track.stop()
+    })
+    if (videoRef.current) {
+      videoRef.current.srcObject = null
+    }
+    setCameraState('stopped')
+    setErrorMessage('The camera disconnected. Reconnect it to continue.')
+    onCameraStateChange(false)
+  }, [onCameraStateChange])
+
   useEffect(
     () => () => {
-      streamRef.current?.getTracks().forEach((track) => track.stop())
+      streamRef.current?.getTracks().forEach((track) => {
+        track.onended = null
+        track.stop()
+      })
     },
     [],
   )
+
+  useEffect(() => {
+    const canvas = overlayRef.current
+    const video = videoRef.current
+    const frame = canvas?.parentElement
+    if (!canvas || !video || !frame) return
+
+    const drawDetections = () => {
+      const bounds = canvas.getBoundingClientRect()
+      const pixelRatio = window.devicePixelRatio || 1
+      const width = Math.max(1, Math.round(bounds.width * pixelRatio))
+      const height = Math.max(1, Math.round(bounds.height * pixelRatio))
+      if (canvas.width !== width || canvas.height !== height) {
+        canvas.width = width
+        canvas.height = height
+      }
+
+      const context = canvas.getContext('2d')
+      if (!context) return
+      context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0)
+      context.clearRect(0, 0, bounds.width, bounds.height)
+      if (!frameWidth || !frameHeight || !detections.length) return
+
+      const scale = Math.max(bounds.width / frameWidth, bounds.height / frameHeight)
+      const offsetX = (bounds.width - frameWidth * scale) / 2
+      const offsetY = (bounds.height - frameHeight * scale) / 2
+      context.font = '12px Segoe UI, sans-serif'
+      context.textBaseline = 'middle'
+      context.lineWidth = 2
+
+      for (const detection of detections) {
+        const left = (frameWidth - detection.x2) * scale + offsetX
+        const top = detection.y1 * scale + offsetY
+        const right = (frameWidth - detection.x1) * scale + offsetX
+        const bottom = detection.y2 * scale + offsetY
+        const label = `${detection.label} ${Math.round(detection.confidence * 100)}%`
+        const labelWidth = context.measureText(label).width + 12
+        const labelTop = Math.max(0, top - 23)
+
+        context.strokeStyle = '#c8f169'
+        context.strokeRect(left, top, right - left, bottom - top)
+        context.fillStyle = '#11120fe8'
+        context.fillRect(left, labelTop, labelWidth, 20)
+        context.fillStyle = '#d7fa8c'
+        context.fillText(label, left + 6, labelTop + 10)
+      }
+    }
+
+    const observer = new ResizeObserver(drawDetections)
+    observer.observe(frame)
+    drawDetections()
+    return () => observer.disconnect()
+  }, [cameraState, detections, frameHeight, frameWidth])
 
   const startCamera = async () => {
     setErrorMessage('')
@@ -44,6 +139,9 @@ export function CameraPreview() {
         video: { facingMode: 'user' },
       })
       streamRef.current = stream
+      stream.getVideoTracks().forEach((track) => {
+        track.onended = handleCameraDisconnect
+      })
 
       if (!videoRef.current) {
         throw new Error('The camera preview could not be initialized.')
@@ -52,24 +150,33 @@ export function CameraPreview() {
       videoRef.current.srcObject = stream
       await videoRef.current.play()
       setCameraState('live')
+      onCameraStateChange(true)
     } catch (error) {
-      streamRef.current?.getTracks().forEach((track) => track.stop())
+      streamRef.current?.getTracks().forEach((track) => {
+        track.onended = null
+        track.stop()
+      })
       streamRef.current = null
       if (videoRef.current) {
         videoRef.current.srcObject = null
       }
       setCameraState('stopped')
+      onCameraStateChange(false)
       setErrorMessage(cameraErrorMessage(error))
     }
   }
 
   const stopCamera = () => {
-    streamRef.current?.getTracks().forEach((track) => track.stop())
+    streamRef.current?.getTracks().forEach((track) => {
+      track.onended = null
+      track.stop()
+    })
     streamRef.current = null
     if (videoRef.current) {
       videoRef.current.srcObject = null
     }
     setCameraState('stopped')
+    onCameraStateChange(false)
     setErrorMessage('')
   }
 
@@ -79,12 +186,17 @@ export function CameraPreview() {
     <div className="camera-content">
       <div className={`camera-frame camera-frame-${cameraState}`}>
         <video
-          ref={videoRef}
+          ref={attachVideo}
           autoPlay
           muted
           playsInline
           aria-label="Live webcam preview"
           className="camera-video"
+        />
+        <canvas
+          ref={overlayRef}
+          aria-hidden="true"
+          className="camera-overlay"
         />
         {!isLive && (
           <div className="camera-placeholder">

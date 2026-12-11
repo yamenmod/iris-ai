@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { CameraPreview } from './components/CameraPreview'
+import { useDetection } from './hooks/useDetection'
 import { getBackendHealth } from './lib/api'
 import './App.css'
 
@@ -8,6 +9,33 @@ type BackendStatus = 'checking' | 'online' | 'offline'
 function App() {
   const [backendStatus, setBackendStatus] = useState<BackendStatus>('checking')
   const [backendMessage, setBackendMessage] = useState('')
+  const [videoElement, setVideoElement] = useState<HTMLVideoElement | null>(null)
+  const [cameraActive, setCameraActive] = useState(false)
+  const [detectionEnabled, setDetectionEnabled] = useState(false)
+  const [detectionAttempt, setDetectionAttempt] = useState(0)
+  const [confidence, setConfidence] = useState(0.35)
+  const [detectionNotice, setDetectionNotice] = useState('')
+
+  const detection = useDetection({
+    enabled: detectionEnabled,
+    video: videoElement,
+    confidence,
+    attempt: detectionAttempt,
+  })
+
+  const handleVideoElement = useCallback((video: HTMLVideoElement | null) => {
+    setVideoElement(video)
+  }, [])
+
+  const handleCameraStateChange = useCallback((active: boolean) => {
+    setCameraActive(active)
+    if (active) {
+      setDetectionNotice('')
+    } else {
+      setDetectionEnabled(false)
+      setDetectionNotice('Camera is off. Start the camera before detection.')
+    }
+  }, [])
 
   useEffect(() => {
     let isMounted = true
@@ -43,6 +71,23 @@ function App() {
     online: 'API connected',
     offline: 'API unavailable',
   }[backendStatus]
+
+  const detectionStatusLabel = {
+    idle: 'Detection off',
+    connecting: 'Connecting',
+    loading: 'Loading YOLO26n',
+    running: 'Detecting',
+    error: 'Detection unavailable',
+  }[detection.status]
+
+  const handleDetectionButton = () => {
+    setDetectionNotice('')
+    if (detectionEnabled && detection.status === 'error') {
+      setDetectionAttempt((current) => current + 1)
+      return
+    }
+    setDetectionEnabled((current) => !current)
+  }
 
   return (
     <div className="app-shell">
@@ -85,16 +130,19 @@ function App() {
                 <path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v2" />
               </svg>
             </span>
-            <strong>Your device. Your data.</strong>
-            <p>Camera preview stays in this browser. Nothing is recorded.</p>
+            <strong>Local by design.</strong>
+            <p>
+              Active detection sends sampled frames to this device only. Nothing
+              is recorded.
+            </p>
           </div>
-          <span className="version-label">PHASE 1 · FOUNDATION</span>
+          <span className="version-label">PHASE 2 · OBJECT DETECTION</span>
         </div>
       </aside>
 
       <main className="main-content" id="dashboard">
         <header className="topbar">
-          <span className="breadcrumb">Workspace <span>/</span> Overview</span>
+          <span className="breadcrumb">Workspace <span>/</span> Vision</span>
           <div className={`connection-status status-${backendStatus}`} role="status">
             <span className="status-dot" />
             {statusLabel}
@@ -104,16 +152,16 @@ function App() {
         <div className="page-content">
           <section className="page-heading">
             <div>
-              <div className="eyebrow"><span /> YOUR PRIVATE AI WORKSPACE</div>
-              <h1>See your world clearly.</h1>
+              <div className="eyebrow"><span /> REAL-TIME LOCAL VISION</div>
+              <h1>See what’s in view.</h1>
               <p>
-                A thoughtful foundation for an assistant that understands your
-                surroundings — right on your device.
+                Detect everyday objects from your camera using a lightweight
+                model running on this PC.
               </p>
             </div>
             <div className="heading-badge">
               <span className="heading-badge-mark">I</span>
-              <span>IRIS <strong>01</strong></span>
+              <span>IRIS <strong>02</strong></span>
             </div>
           </section>
 
@@ -126,7 +174,13 @@ function App() {
                 </div>
                 <span className="local-badge"><span /> LOCAL ONLY</span>
               </div>
-              <CameraPreview />
+              <CameraPreview
+                onVideoElement={handleVideoElement}
+                onCameraStateChange={handleCameraStateChange}
+                detections={detection.detections}
+                frameWidth={detection.frameWidth}
+                frameHeight={detection.frameHeight}
+              />
             </section>
 
             <aside className="right-column">
@@ -158,34 +212,125 @@ function App() {
                     </svg>
                   </span>
                   <span className="system-copy">
-                    <strong>Privacy mode</strong>
-                    <small>On · no recording</small>
+                    <strong>Inference</strong>
+                    <small>
+                      {detection.status === 'running'
+                        ? `${detection.deviceName} · ${detection.model}`
+                        : detectionStatusLabel}
+                    </small>
                   </span>
-                  <span className="mini-status mini-online" aria-label="Privacy mode active" />
+                  <span
+                    className={`mini-status ${detection.status === 'running' ? 'mini-online' : detection.status === 'error' ? 'mini-offline' : 'mini-checking'}`}
+                    aria-label={detectionStatusLabel}
+                  />
                 </div>
               </section>
 
-              <section className="next-panel" aria-labelledby="next-heading">
-                <div className="next-panel-top">
-                  <span className="next-sparkle" aria-hidden="true">✳</span>
-                  <span className="section-kicker">ON THE HORIZON</span>
+              <section className="panel detections-panel" aria-labelledby="detections-heading">
+                <div className="detections-heading">
+                  <div>
+                    <div className="section-kicker">LIVE ANALYSIS</div>
+                    <h2 id="detections-heading">Detected objects</h2>
+                  </div>
+                  <span className={`detection-state state-${detection.status}`}>
+                    <span />
+                    {detectionStatusLabel}
+                  </span>
                 </div>
-                <h2 id="next-heading">Built to grow with you.</h2>
-                <p>
-                  Local vision, visual memory, and voice are planned next. No
-                  models run in this foundation release.
-                </p>
-                <a className="roadmap-link" href="https://github.com/yamenmod/iris-ai/blob/main/docs/ROADMAP.md">
-                  Explore the roadmap
-                  <span aria-hidden="true">↗</span>
-                </a>
+
+                <button
+                  className={`detection-button ${detectionEnabled && detection.status !== 'error' ? 'detection-button-stop' : ''}`}
+                  type="button"
+                  onClick={handleDetectionButton}
+                  disabled={!cameraActive && !detectionEnabled}
+                >
+                  {detectionEnabled && detection.status !== 'error' ? (
+                    <>
+                      <span className="stop-square" aria-hidden="true" />
+                      Stop detection
+                    </>
+                  ) : (
+                    <>
+                      <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                        <path d="M10 3v2M10 15v2M3 10h2M15 10h2M5.05 5.05l1.42 1.42m7.06 7.06 1.42 1.42m0-10-1.42 1.42m-7.06 7.06-1.42 1.42" />
+                        <circle cx="10" cy="10" r="4" />
+                      </svg>
+                      {detection.status === 'error' ? 'Retry detection' : 'Start detection'}
+                    </>
+                  )}
+                </button>
+
+                <label className="confidence-control" htmlFor="confidence-threshold">
+                  <span>
+                    Confidence threshold
+                    <strong>{Math.round(confidence * 100)}%</strong>
+                  </span>
+                  <input
+                    id="confidence-threshold"
+                    type="range"
+                    min="0.1"
+                    max="0.9"
+                    step="0.05"
+                    value={confidence}
+                    onChange={(event) => setConfidence(Number(event.currentTarget.value))}
+                    style={{
+                      background: `linear-gradient(90deg, #c8f169 0%, #c8f169 ${((confidence - 0.1) / 0.8) * 100}%, #393a32 ${((confidence - 0.1) / 0.8) * 100}%, #393a32 100%)`,
+                    }}
+                    aria-valuetext={`${Math.round(confidence * 100)} percent`}
+                  />
+                  <span className="range-labels"><small>More detections</small><small>Higher certainty</small></span>
+                </label>
+
+                <div className="detection-metrics" aria-live="polite">
+                  <div className="metric-card">
+                    <strong>{detection.fps.toFixed(1)}</strong>
+                    <span>FPS</span>
+                  </div>
+                  <div className="metric-card">
+                    <strong>{detection.latencyMs === null ? '—' : `${detection.latencyMs.toFixed(0)} ms`}</strong>
+                    <span>LATENCY</span>
+                  </div>
+                  <div className="metric-card">
+                    <strong>{detection.objectCount}</strong>
+                    <span>OBJECTS</span>
+                  </div>
+                </div>
+
+                <div className="object-list">
+                  <div className="object-list-heading">
+                    <span>Current frame</span>
+                    <span>{detection.objectCount}</span>
+                  </div>
+                  {detection.detections.length > 0 ? (
+                    <ul>
+                      {detection.detections.map((item, index) => (
+                        <li key={`${item.label}-${index}`}>
+                          <span className="object-indicator" />
+                          <strong>{item.label}</strong>
+                          <span>{Math.round(item.confidence * 100)}%</span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="object-list-empty">
+                      {detection.error ||
+                        (detection.status === 'running'
+                          ? 'No objects above the confidence threshold.'
+                          : 'Start the camera and detection to see objects.')}
+                    </p>
+                  )}
+                </div>
+                {detectionNotice && <p className="detection-notice" role="status">{detectionNotice}</p>}
+                {detection.error && detection.detections.length > 0 && (
+                  <p className="detection-notice" role="status">{detection.error}</p>
+                )}
               </section>
             </aside>
           </div>
 
           <footer className="page-footer">
             <span>SEE. UNDERSTAND. REMEMBER. ACT.</span>
-            <span>Private by design <i /> Running locally</span>
+            <span>Frames stay on this device <i /> No recording</span>
           </footer>
         </div>
       </main>
